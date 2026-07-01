@@ -1,0 +1,493 @@
+// src/lib/engine.ts
+
+import { analyzeGoalLadder } from './goalLadder';
+import {
+  analyzeMarketGroups,
+  getScriptConfirmation,
+  type ScriptConfirmation,
+} from './marketGroups';
+import { normalizeOdds } from './normalization';
+import { validateOdds } from './validator';
+
+import type {
+  ActionabilityRating,
+  DetectedScript,
+  EngineAnalysisResult,
+  GoalLadderProfile,
+  NormalizedGoalLine,
+  NormalizedProbabilities,
+  RawOddsFormState,
+  Recommendation,
+  SupportedGoalLine,
+  TrapRiskProfile,
+} from '../types';
+
+type MatchScript = DetectedScript;
+
+interface ScriptResult {
+  script: MatchScript;
+  narrative: string;
+  baseScore: number;
+  recommendations: Recommendation[];
+}
+
+function clampScore(score: number): number {
+  return Math.max(0, Math.min(95, Math.round(score)));
+}
+
+function createEmptyGoalLadderProfile(): GoalLadderProfile {
+  return {
+    availableLines: [],
+    lowestLine: null,
+    highestLine: null,
+    totalAvailableLines: 0,
+    missingInternalLines: [],
+    hasExtremeUpperLine: false,
+    ladderDepth: 'SHALLOW',
+    ladderIntegrityScore: 0,
+    curveShape: 'BROKEN',
+    warnings: ['Goal ladder could not be analyzed because validation failed.'],
+  };
+}
+
+function getGoalLine(
+  totalGoals: NormalizedGoalLine[],
+  line: SupportedGoalLine
+): NormalizedGoalLine | undefined {
+  return totalGoals.find((goalLine) => goalLine.line === line);
+}
+
+function buildRecommendation(
+  id: string,
+  market: string,
+  selection: string,
+  marketAlignmentScore: number,
+  rationale: string
+): Recommendation {
+  return {
+    id,
+    market,
+    selection,
+    marketAlignmentScore,
+    rationale,
+  };
+}
+
+function detectTrapRisk(params: {
+  normalized: NormalizedProbabilities;
+  goalLadderProfile: GoalLadderProfile;
+  highVolatilityWarning: boolean;
+}): TrapRiskProfile {
+  const { normalized, goalLadderProfile, highVolatilityWarning } = params;
+
+  const reasons: string[] = [...goalLadderProfile.warnings];
+  let confidencePenalty = 0;
+
+  const overUnder25 = getGoalLine(normalized.totalGoals, 2.5);
+
+  const falseFavoriteDetected =
+    normalized.matchWinner.home >= 0.65 &&
+    normalized.doubleChance.drawAway >= 0.45;
+
+  const ghostUnderDetected =
+    normalized.btts.yes >= 0.6 &&
+    overUnder25 !== undefined &&
+    overUnder25.under >= 0.58;
+
+  if (goalLadderProfile.curveShape === 'BROKEN') {
+    confidencePenalty += 25;
+    reasons.push('Goal ladder structure is broken or unreliable.');
+  }
+
+  if (goalLadderProfile.curveShape === 'NOISY') {
+    confidencePenalty += 12;
+    reasons.push('Goal ladder structure is noisy and should reduce confidence.');
+  }
+
+  if (goalLadderProfile.ladderIntegrityScore < 60) {
+    confidencePenalty += 15;
+    reasons.push('Goal ladder integrity is below the reliable threshold.');
+  }
+
+  if (highVolatilityWarning) {
+    confidencePenalty += 15;
+    reasons.push(
+      'At least one market has high overround pricing above the reliability boundary.'
+    );
+  }
+
+  if (falseFavoriteDetected) {
+    confidencePenalty += 25;
+    reasons.push(
+      'False favorite risk: Home Win is strong, but Double Chance X2 is also unusually strong.'
+    );
+  }
+
+  if (ghostUnderDetected) {
+    confidencePenalty += 20;
+    reasons.push(
+      'Ghost Under risk: BTTS Yes and Under 2.5 are both strong, creating goal-market friction.'
+    );
+  }
+
+  const level =
+    confidencePenalty >= 40
+      ? 'HIGH'
+      : confidencePenalty >= 15
+        ? 'MEDIUM'
+        : 'LOW';
+
+  return {
+    level,
+    reasons,
+    confidencePenalty,
+    blocksRecommendation: level === 'HIGH',
+  };
+}
+
+function runMatchScripts(params: {
+  normalized: NormalizedProbabilities;
+  goalLadderProfile: GoalLadderProfile;
+}): ScriptResult {
+  const { normalized, goalLadderProfile } = params;
+
+  const overUnder25 = getGoalLine(normalized.totalGoals, 2.5);
+  const overUnder35 = getGoalLine(normalized.totalGoals, 3.5);
+
+  const homeStrong = normalized.matchWinner.home >= 0.65;
+  const drawRelevant = normalized.matchWinner.draw >= 0.28;
+  const noClearFavorite =
+    normalized.matchWinner.home < 0.45 && normalized.matchWinner.away < 0.45;
+
+  const bttsYesStrong = normalized.btts.yes >= 0.52;
+  const bttsNoStrong = normalized.btts.no >= 0.55;
+
+  const over25Strong = overUnder25 !== undefined && overUnder25.over >= 0.55;
+  const over25VeryStrong =
+    overUnder25 !== undefined && overUnder25.over >= 0.6;
+  const under25Strong =
+    overUnder25 !== undefined && overUnder25.under >= 0.55;
+  const under25VeryStrong =
+    overUnder25 !== undefined && overUnder25.under >= 0.6;
+
+  const over35Support = overUnder35 !== undefined && overUnder35.over >= 0.4;
+
+  const ladderUsable =
+    goalLadderProfile.ladderIntegrityScore >= 60 &&
+    goalLadderProfile.curveShape !== 'BROKEN';
+
+  const highGoalConfirmed =
+    ladderUsable && over25Strong && bttsYesStrong && over35Support;
+
+  const lowGoalConfirmed = ladderUsable && under25Strong && bttsNoStrong;
+
+  if (homeStrong && highGoalConfirmed) {
+    return {
+      script: 'DOMINANT_HOME_POWERHOUSE',
+      narrative:
+        'The market reflects a strong home favorite with attacking goal support. The 1X2 market, Over/Under ladder, and BTTS market are aligned toward a home-controlled match with scoring activity.',
+      baseScore: 82,
+      recommendations: [
+        buildRecommendation(
+          'rec_01',
+          'Match Winner',
+          'Home Win',
+          82,
+          'Home Win is strongly supported by the 1X2 market and confirmed by attacking goal-market structure.'
+        ),
+        buildRecommendation(
+          'rec_02',
+          'Total Goals',
+          'Over 2.5',
+          76,
+          'Over 2.5 is supported by the goal ladder and BTTS Yes strength.'
+        ),
+      ],
+    };
+  }
+
+  if (homeStrong && lowGoalConfirmed) {
+    return {
+      script: 'CLEAN_SHEET_MACHINE',
+      narrative:
+        'The market reflects a strong home favorite in a controlled, lower-scoring structure. Home strength, Under pressure, and BTTS No are aligned toward a methodical home result.',
+      baseScore: 80,
+      recommendations: [
+        buildRecommendation(
+          'rec_01',
+          'Match Winner',
+          'Home Win',
+          78,
+          'Home Win is supported by the 1X2 market, while the goal markets suggest controlled scoring.'
+        ),
+        buildRecommendation(
+          'rec_02',
+          'Both Teams To Score',
+          'No',
+          72,
+          'BTTS No aligns with the Under ladder and clean-sheet style narrative.'
+        ),
+      ],
+    };
+  }
+
+  if (
+    noClearFavorite &&
+    over25VeryStrong &&
+    normalized.btts.yes >= 0.58 &&
+    ladderUsable
+  ) {
+    return {
+      script: 'CHAOTIC_SHOOTOUT',
+      narrative:
+        'The market shows no clear structural favorite, but the goal ladder and BTTS market point toward an open, high-tempo match where both sides can contribute.',
+      baseScore: 84,
+      recommendations: [
+        buildRecommendation(
+          'rec_01',
+          'Total Goals',
+          'Over 2.5',
+          84,
+          'Over 2.5 is strongly aligned with a balanced 1X2 market and BTTS Yes pressure.'
+        ),
+        buildRecommendation(
+          'rec_02',
+          'Both Teams To Score',
+          'Yes',
+          80,
+          'BTTS Yes confirms that the scoring expectation is not coming from the goal ladder alone.'
+        ),
+      ],
+    };
+  }
+
+  if (drawRelevant && under25VeryStrong && ladderUsable) {
+    return {
+      script: 'DEFENSIVE_GRIDLOCK',
+      narrative:
+        'The market reflects a conservative match script. Draw probability is meaningful, and the Under ladder suggests limited goal volume.',
+      baseScore: 78,
+      recommendations: [
+        buildRecommendation(
+          'rec_01',
+          'Total Goals',
+          'Under 2.5',
+          80,
+          'Under 2.5 is supported by the goal ladder and a meaningful draw baseline.'
+        ),
+        buildRecommendation(
+          'rec_02',
+          'Match Result Context',
+          'Draw Lean / Low Margin',
+          68,
+          'The draw probability supports a tight match rather than a wide result.'
+        ),
+      ],
+    };
+  }
+
+  return {
+    script: 'NO_CLEAR_SCRIPT',
+    narrative:
+      'No reliable betting edge detected. The available markets do not provide enough clean cross-market confirmation to justify a candidate market.',
+    baseScore: 0,
+    recommendations: [],
+  };
+}
+
+function applyScoring(params: {
+  scriptResult: ScriptResult;
+  scriptConfirmation: ScriptConfirmation;
+  trapRiskProfile: TrapRiskProfile;
+  goalLadderProfile: GoalLadderProfile;
+}): {
+  actionability: ActionabilityRating;
+  marketAlignmentScore: number;
+  rankedRecommendations: Recommendation[];
+} {
+  const {
+    scriptResult,
+    scriptConfirmation,
+    trapRiskProfile,
+    goalLadderProfile,
+  } = params;
+
+  if (scriptResult.script === 'NO_CLEAR_SCRIPT') {
+    return {
+      actionability: 'NO_BET',
+      marketAlignmentScore: 0,
+      rankedRecommendations: [],
+    };
+  }
+
+  if (!scriptConfirmation.hasMinimumConfirmation) {
+    return {
+      actionability: 'NO_BET',
+      marketAlignmentScore: 0,
+      rankedRecommendations: [],
+    };
+  }
+
+  const ladderBonus =
+    goalLadderProfile.curveShape === 'SMOOTH' &&
+    goalLadderProfile.ladderIntegrityScore >= 80
+      ? 5
+      : 0;
+
+  const marketAlignmentScore = clampScore(
+    scriptResult.baseScore + ladderBonus - trapRiskProfile.confidencePenalty
+  );
+
+  if (trapRiskProfile.blocksRecommendation) {
+    return {
+      actionability: 'AVOID',
+      marketAlignmentScore,
+      rankedRecommendations: [],
+    };
+  }
+
+  const rankedRecommendations = scriptResult.recommendations
+    .map((recommendation) => ({
+      ...recommendation,
+      marketAlignmentScore: clampScore(
+        recommendation.marketAlignmentScore +
+          ladderBonus -
+          trapRiskProfile.confidencePenalty
+      ),
+    }))
+    .filter((recommendation) => recommendation.marketAlignmentScore >= 40)
+    .sort((a, b) => b.marketAlignmentScore - a.marketAlignmentScore);
+
+  const actionability: ActionabilityRating =
+    rankedRecommendations.length === 0
+      ? 'NO_BET'
+      : marketAlignmentScore >= 75
+        ? 'BET_CANDIDATE'
+        : marketAlignmentScore >= 60
+          ? 'MONITOR'
+          : 'NO_BET';
+
+  return {
+    actionability,
+    marketAlignmentScore,
+    rankedRecommendations,
+  };
+}
+
+export function analyzeOdds(input: RawOddsFormState): EngineAnalysisResult {
+  const validation = validateOdds(input);
+
+  if (!validation.isValid || !validation.sanitizedOdds) {
+    const validationWarnings = validation.errors.map((error) => error.message);
+
+    return {
+      detectedScript: 'NO_CLEAR_SCRIPT',
+      matchNarrative:
+        'Analysis could not run because the form contains invalid or incomplete odds.',
+      actionability: 'NO_BET',
+      marketAlignmentScore: 0,
+      dataQualityScore: 0,
+      arbitrageDetected: false,
+      highVolatilityWarning: false,
+      volatilityWarning: true,
+      goalLadderProfile: createEmptyGoalLadderProfile(),
+      trapRiskProfile: {
+        level: 'HIGH',
+        reasons: validationWarnings,
+        confidencePenalty: 100,
+        blocksRecommendation: true,
+      },
+      rankedRecommendations: [],
+      warnings: validationWarnings,
+    };
+  }
+
+  const normalization = normalizeOdds(validation.sanitizedOdds);
+  const normalized = normalization.normalizedProbabilities;
+  const goalLadderProfile = analyzeGoalLadder(normalized.totalGoals);
+
+  const marketGroupAnalysis = analyzeMarketGroups(
+    normalized,
+    goalLadderProfile
+  );
+
+  const trapRiskProfile = detectTrapRisk({
+    normalized,
+    goalLadderProfile,
+    highVolatilityWarning: normalization.highVolatilityWarning,
+  });
+
+  const scriptResult = runMatchScripts({
+    normalized,
+    goalLadderProfile,
+  });
+
+  const scriptConfirmation = getScriptConfirmation(
+    scriptResult.script,
+    marketGroupAnalysis
+  );
+
+  const scoring = applyScoring({
+    scriptResult,
+    scriptConfirmation,
+    trapRiskProfile,
+    goalLadderProfile,
+  });
+
+  const confirmationWarning =
+    scriptResult.script !== 'NO_CLEAR_SCRIPT' &&
+    !scriptConfirmation.hasMinimumConfirmation
+      ? [
+          `Cross-market confirmation failed: only ${scriptConfirmation.confirmationCount} independent market group(s) confirmed the detected script.`,
+        ]
+      : [];
+
+  const warnings = [
+    ...normalization.warnings,
+    ...goalLadderProfile.warnings,
+    ...marketGroupAnalysis.contradictionWarnings,
+    ...trapRiskProfile.reasons,
+    ...confirmationWarning,
+  ];
+
+  const dataQualityScore = Math.max(
+    0,
+    Math.min(
+      100,
+      Math.round(
+        goalLadderProfile.ladderIntegrityScore -
+          trapRiskProfile.confidencePenalty
+      )
+    )
+  );
+
+  const confirmedScript: MatchScript =
+    scriptResult.script === 'NO_CLEAR_SCRIPT' ||
+    scriptConfirmation.hasMinimumConfirmation
+      ? scriptResult.script
+      : 'NO_CLEAR_SCRIPT';
+
+  const finalNarrative =
+    scriptResult.script !== 'NO_CLEAR_SCRIPT' &&
+    !scriptConfirmation.hasMinimumConfirmation
+      ? 'No reliable betting edge detected. A possible script appeared, but it did not receive enough independent cross-market confirmation.'
+      : scriptResult.narrative;
+
+  return {
+    detectedScript: confirmedScript,
+    matchNarrative: finalNarrative,
+    actionability: scoring.actionability,
+    marketAlignmentScore: scoring.marketAlignmentScore,
+    dataQualityScore,
+    arbitrageDetected: normalization.arbitrageDetected,
+    highVolatilityWarning: normalization.highVolatilityWarning,
+    volatilityWarning:
+      trapRiskProfile.level !== 'LOW' ||
+      marketGroupAnalysis.contradictionWarnings.length > 0 ||
+      !scriptConfirmation.hasMinimumConfirmation,
+    goalLadderProfile,
+    trapRiskProfile,
+    rankedRecommendations: scoring.rankedRecommendations,
+    warnings: Array.from(new Set(warnings)),
+  };
+}
