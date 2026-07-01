@@ -81,17 +81,34 @@ function ScoreCard({
   description: string;
 }) {
   return (
-    <div className="rounded-2xl border border-slate-800 bg-slate-950/70 p-4">
-      <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">
+    <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-4">
+      <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-500">
         {label}
       </p>
 
-      <div className="mt-3 flex items-end gap-1">
-        <span className="text-3xl font-bold text-white">{value}</span>
-        <span className="mb-1 text-sm text-slate-500">/100</span>
+      <div className="mt-2 flex items-end gap-1">
+        <span className="text-2xl font-bold text-white">{value}</span>
+        <span className="mb-0.5 text-xs text-slate-500">/100</span>
       </div>
 
       <p className="mt-2 text-xs leading-5 text-slate-400">{description}</p>
+    </div>
+  );
+}
+
+function DetailRow({
+  label,
+  value,
+}: {
+  label: string;
+  value: string | number;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-4 border-b border-slate-800/80 py-2 last:border-b-0">
+      <span className="text-xs text-slate-500">{label}</span>
+      <span className="text-right text-xs font-medium text-slate-300">
+        {value}
+      </span>
     </div>
   );
 }
@@ -101,74 +118,87 @@ export function AnalysisDashboard({ result, onReset }: AnalysisDashboardProps) {
   const uniqueWarnings = Array.from(new Set(result.warnings));
 
   return (
-    <div className="space-y-6">
-      <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
-        <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
-          <div>
-            <p className="text-sm font-medium uppercase tracking-[0.25em] text-slate-500">
+    <div className="space-y-5">
+      <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+          <div className="max-w-4xl">
+            <p className="text-xs font-semibold uppercase tracking-[0.22em] text-slate-500">
               Analysis Result
             </p>
 
-            <h2 className="mt-3 text-2xl font-semibold text-white">
-              {getActionabilityLabel(result.actionability)}
-            </h2>
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <h2 className="text-2xl font-semibold text-white">
+                {getActionabilityLabel(result.actionability)}
+              </h2>
+
+              <span
+                className={`rounded-full border px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.16em] ${getActionabilityClass(
+                  result.actionability
+                )}`}
+              >
+                {getActionabilityLabel(result.actionability)}
+              </span>
+            </div>
 
             <p className="mt-2 text-sm font-medium text-emerald-300">
               Detected Script: {getDetectedScriptLabel(result.detectedScript)}
             </p>
+
+            <p className="mt-4 text-sm leading-6 text-slate-300">
+              {result.matchNarrative}
+            </p>
+
+            <p className="mt-3 text-xs leading-5 text-slate-500">
+              Market Alignment Score measures how strongly available markets
+              agree with the same match script. It is not a win probability.
+            </p>
           </div>
 
-          <span
-            className={`w-fit rounded-full border px-4 py-2 text-xs font-bold uppercase tracking-[0.16em] ${getActionabilityClass(
-              result.actionability
-            )}`}
+          <button
+            type="button"
+            onClick={onReset}
+            className="w-fit rounded-xl border border-slate-700 px-4 py-2 text-xs font-semibold text-slate-300 transition hover:border-slate-500 hover:text-white"
           >
-            {getActionabilityLabel(result.actionability)}
-          </span>
+            Start Over
+          </button>
         </div>
-
-        <p className="mt-5 max-w-4xl text-sm leading-7 text-slate-300">
-          {result.matchNarrative}
-        </p>
-
-        <p className="mt-4 text-xs leading-5 text-slate-500">
-          Market Alignment Score measures how strongly available markets agree
-          with the same match script. It is not a win probability.
-        </p>
       </section>
 
-      <section className="grid gap-4 md:grid-cols-3">
+      <section className="grid gap-3 md:grid-cols-3">
         <ScoreCard
           label="Market Alignment"
           value={result.marketAlignmentScore}
-          description="Measures cross-market agreement across result, goals, BTTS, and contradiction checks."
+          description="Cross-market agreement across result, goals, BTTS, and contradiction checks."
         />
 
         <ScoreCard
           label="Data Quality"
           value={result.dataQualityScore}
-          description="Measures input reliability, ladder integrity, and market consistency."
+          description="Input reliability, ladder integrity, and market consistency."
         />
 
         <ScoreCard
           label="Ladder Integrity"
           value={result.goalLadderProfile.ladderIntegrityScore}
-          description="Measures whether the Over/Under ladder is clean, noisy, or broken."
+          description="Whether the Over/Under ladder is clean, noisy, or broken."
         />
       </section>
 
-      <section className="grid gap-6 lg:grid-cols-2">
+      <section className="grid gap-5 lg:grid-cols-2">
         <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
           <div className="flex items-start justify-between gap-4">
             <div>
               <p className="text-xs font-semibold uppercase tracking-[0.2em] text-slate-500">
-                Goal Ladder Profile
+                Goal Ladder
               </p>
 
-              <h3 className="mt-2 text-lg font-semibold text-white">
-                {result.goalLadderProfile.ladderDepth} depth with{' '}
-                {result.goalLadderProfile.curveShape.toLowerCase()} curve
+              <h3 className="mt-2 text-base font-semibold text-white">
+                {result.goalLadderProfile.ladderDepth} depth
               </h3>
+
+              <p className="mt-1 text-xs text-slate-400">
+                {result.goalLadderProfile.curveShape.toLowerCase()} curve
+              </p>
             </div>
 
             <span className="rounded-full border border-slate-700 bg-slate-950 px-3 py-1 text-xs font-semibold text-slate-300">
@@ -177,34 +207,34 @@ export function AnalysisDashboard({ result, onReset }: AnalysisDashboardProps) {
             </span>
           </div>
 
-          <div className="mt-5 grid gap-3 text-sm text-slate-300">
-            <div className="flex justify-between border-b border-slate-800 pb-2">
-              <span className="text-slate-500">Available Lines</span>
-              <span>
-                {result.goalLadderProfile.availableLines.length > 0
+          <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/50 px-4 py-2">
+            <DetailRow
+              label="Available Lines"
+              value={
+                result.goalLadderProfile.availableLines.length > 0
                   ? result.goalLadderProfile.availableLines.join(', ')
-                  : 'None'}
-              </span>
-            </div>
+                  : 'None'
+              }
+            />
 
-            <div className="flex justify-between border-b border-slate-800 pb-2">
-              <span className="text-slate-500">Lowest Line</span>
-              <span>{result.goalLadderProfile.lowestLine ?? 'N/A'}</span>
-            </div>
+            <DetailRow
+              label="Lowest Line"
+              value={result.goalLadderProfile.lowestLine ?? 'N/A'}
+            />
 
-            <div className="flex justify-between border-b border-slate-800 pb-2">
-              <span className="text-slate-500">Highest Line</span>
-              <span>{result.goalLadderProfile.highestLine ?? 'N/A'}</span>
-            </div>
+            <DetailRow
+              label="Highest Line"
+              value={result.goalLadderProfile.highestLine ?? 'N/A'}
+            />
 
-            <div className="flex justify-between">
-              <span className="text-slate-500">Missing Internal Lines</span>
-              <span>
-                {result.goalLadderProfile.missingInternalLines.length > 0
+            <DetailRow
+              label="Missing Internal Lines"
+              value={
+                result.goalLadderProfile.missingInternalLines.length > 0
                   ? result.goalLadderProfile.missingInternalLines.join(', ')
-                  : 'None'}
-              </span>
-            </div>
+                  : 'None'
+              }
+            />
           </div>
         </div>
 
@@ -215,9 +245,13 @@ export function AnalysisDashboard({ result, onReset }: AnalysisDashboardProps) {
                 Trap Risk
               </p>
 
-              <h3 className="mt-2 text-lg font-semibold text-white">
+              <h3 className="mt-2 text-base font-semibold text-white">
                 Market risk profile
               </h3>
+
+              <p className="mt-1 text-xs text-slate-400">
+                Penalty: {result.trapRiskProfile.confidencePenalty}
+              </p>
             </div>
 
             <span
@@ -229,24 +263,17 @@ export function AnalysisDashboard({ result, onReset }: AnalysisDashboardProps) {
             </span>
           </div>
 
-          <div className="mt-5 grid gap-3 text-sm text-slate-300">
-            <div className="flex justify-between border-b border-slate-800 pb-2">
-              <span className="text-slate-500">Penalty</span>
-              <span>{result.trapRiskProfile.confidencePenalty}</span>
-            </div>
+          <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/50 px-4 py-2">
+            <DetailRow
+              label="Blocks Recommendation"
+              value={result.trapRiskProfile.blocksRecommendation ? 'Yes' : 'No'}
+            />
 
-            <div className="flex justify-between border-b border-slate-800 pb-2">
-              <span className="text-slate-500">Blocks Recommendation</span>
-              <span>
-                {result.trapRiskProfile.blocksRecommendation ? 'Yes' : 'No'}
-              </span>
-            </div>
-
-            <div>
-              <span className="text-slate-500">Reasons</span>
+            <div className="py-2">
+              <span className="text-xs text-slate-500">Reasons</span>
 
               {result.trapRiskProfile.reasons.length > 0 ? (
-                <ul className="mt-3 space-y-2">
+                <ul className="mt-2 space-y-2">
                   {result.trapRiskProfile.reasons.map((reason) => (
                     <li
                       key={reason}
@@ -267,24 +294,22 @@ export function AnalysisDashboard({ result, onReset }: AnalysisDashboardProps) {
       </section>
 
       <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
-        <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-slate-500">
-              Candidate Markets
-            </p>
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-slate-500">
+            Candidate Markets
+          </p>
 
-            <h3 className="mt-2 text-lg font-semibold text-white">
-              {hasRecommendations
-                ? 'Ranked by market alignment'
-                : 'No reliable candidate market'}
-            </h3>
-          </div>
+          <h3 className="mt-2 text-base font-semibold text-white">
+            {hasRecommendations
+              ? 'Ranked by market alignment'
+              : 'No reliable candidate market'}
+          </h3>
         </div>
 
         {hasRecommendations ? (
-          <div className="mt-5 overflow-hidden rounded-2xl border border-slate-800">
-            <table className="w-full border-collapse text-left text-sm">
-              <thead className="bg-slate-950 text-xs uppercase tracking-[0.16em] text-slate-500">
+          <div className="mt-4 overflow-x-auto rounded-xl border border-slate-800">
+            <table className="min-w-[760px] w-full border-collapse text-left text-sm">
+              <thead className="bg-slate-950 text-[11px] uppercase tracking-[0.16em] text-slate-500">
                 <tr>
                   <th className="px-4 py-3">Market</th>
                   <th className="px-4 py-3">Selection</th>
@@ -296,19 +321,19 @@ export function AnalysisDashboard({ result, onReset }: AnalysisDashboardProps) {
               <tbody className="divide-y divide-slate-800">
                 {result.rankedRecommendations.map((recommendation) => (
                   <tr key={recommendation.id} className="bg-slate-950/40">
-                    <td className="px-4 py-4 font-medium text-white">
+                    <td className="px-4 py-3 font-medium text-white">
                       {recommendation.market}
                     </td>
 
-                    <td className="px-4 py-4 text-slate-300">
+                    <td className="px-4 py-3 text-slate-300">
                       {recommendation.selection}
                     </td>
 
-                    <td className="px-4 py-4 font-semibold text-emerald-300">
+                    <td className="px-4 py-3 font-semibold text-emerald-300">
                       {recommendation.marketAlignmentScore}
                     </td>
 
-                    <td className="px-4 py-4 text-xs leading-5 text-slate-400">
+                    <td className="px-4 py-3 text-xs leading-5 text-slate-400">
                       {recommendation.rationale}
                     </td>
                   </tr>
@@ -325,12 +350,12 @@ export function AnalysisDashboard({ result, onReset }: AnalysisDashboardProps) {
       </section>
 
       {uniqueWarnings.length > 0 && (
-        <section className="rounded-2xl border border-amber-400/20 bg-amber-950/10 p-5">
+        <section className="rounded-2xl border border-amber-400/20 bg-amber-950/10 p-4">
           <p className="text-xs font-semibold uppercase tracking-[0.2em] text-amber-300">
             Warnings
           </p>
 
-          <ul className="mt-4 grid gap-2 md:grid-cols-2">
+          <ul className="mt-3 grid gap-2 md:grid-cols-2">
             {uniqueWarnings.map((warning) => (
               <li
                 key={warning}
@@ -342,16 +367,6 @@ export function AnalysisDashboard({ result, onReset }: AnalysisDashboardProps) {
           </ul>
         </section>
       )}
-
-      <div className="flex justify-end">
-        <button
-          type="button"
-          onClick={onReset}
-          className="rounded-xl border border-slate-700 px-5 py-3 text-sm font-semibold text-slate-300 transition hover:border-slate-500 hover:text-white"
-        >
-          Start Over
-        </button>
-      </div>
     </div>
   );
 }
