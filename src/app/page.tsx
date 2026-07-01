@@ -66,12 +66,12 @@ export default function HomePage() {
   }
 
   return (
-    <main className="min-h-screen bg-slate-950 text-white">
+    <main className="min-h-screen bg-slate-700 text-slate-100">
       <Header />
 
-      <section className="mx-auto max-w-6xl px-6 py-10">
+      <section className="mx-auto max-w-7xl px-4 py-5 sm:px-6">
         {viewMode === 'INPUT' && (
-          <div className="space-y-6">
+          <div className="space-y-5">
             <ValidationErrors errors={validationErrors} />
 
             <SampleScenarioPicker onSelectScenario={handleSelectScenario} />
@@ -86,12 +86,12 @@ export default function HomePage() {
         )}
 
         {viewMode === 'LOADING' && (
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
-            <p className="text-sm font-medium uppercase tracking-[0.25em] text-slate-500">
+          <div className="rounded-2xl border border-slate-600 bg-slate-800 p-5 shadow-sm">
+            <p className="text-xs font-semibold uppercase tracking-[0.22em] text-slate-300">
               Processing
             </p>
 
-            <h2 className="mt-3 text-2xl font-semibold text-white">
+            <h2 className="mt-2 text-xl font-semibold text-white">
               Analyzing odds market...
             </h2>
           </div>
