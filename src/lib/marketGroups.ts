@@ -446,8 +446,36 @@ export function getScriptConfirmation(
     }
   }
 
-  const minimumRequiredGroups =
-    script === 'DEFENSIVE_GRIDLOCK' ? 2 : script === 'NO_CLEAR_SCRIPT' ? 0 : 3;
+  if (script === 'PARTIAL_GOAL_ALIGNMENT') {
+    if (signalMatches(analysis.goalSignal, ['HIGH_GOALS'])) {
+      confirmingGroups.push('GOALS');
+    }
+
+    if (signalMatches(analysis.scoringSignal, ['BTTS_YES'])) {
+      confirmingGroups.push('SCORING');
+    }
+  }
+
+  if (script === 'PARTIAL_DEFENSIVE_ALIGNMENT') {
+    if (signalMatches(analysis.goalSignal, ['LOW_GOALS'])) {
+      confirmingGroups.push('GOALS');
+    }
+
+    if (signalMatches(analysis.scoringSignal, ['BTTS_NO'])) {
+      confirmingGroups.push('SCORING');
+    }
+  }
+
+const minimumRequiredGroups =
+  script === 'PARTIAL_GOAL_ALIGNMENT' ||
+  script === 'PARTIAL_DEFENSIVE_ALIGNMENT'
+    ? 2
+    : script === 'DEFENSIVE_GRIDLOCK' ||
+        script === 'PARTIAL_HOME_GOAL_CONTROL'
+      ? 3
+      : script === 'NO_CLEAR_SCRIPT'
+        ? 0
+        : 3;
 
   return {
     script,
@@ -489,11 +517,11 @@ function getPromotionBlockers(params: {
       blockers.push(`${getGroupLabel(signal.group)} is neutral.`);
     }
 
-if (signal.direction !== 'NEUTRAL' && signal.strength < 52) {
-  blockers.push(
-    `${getGroupLabel(signal.group)} is only a weak signal at ${signal.strength}/100.`
-  );
-}
+    if (signal.direction !== 'NEUTRAL' && signal.strength < 52) {
+      blockers.push(
+        `${getGroupLabel(signal.group)} is only a weak signal at ${signal.strength}/100.`
+      );
+    }
   });
 
   return blockers;

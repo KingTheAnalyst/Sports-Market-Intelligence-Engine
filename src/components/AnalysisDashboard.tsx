@@ -35,8 +35,14 @@ function getDetectedScriptLabel(script: EngineAnalysisResult['detectedScript']) 
       return 'Chaotic Shootout';
     case 'DEFENSIVE_GRIDLOCK':
       return 'Defensive Gridlock';
+    case 'PARTIAL_GOAL_ALIGNMENT':
+      return 'Partial Goal Alignment';
+    case 'PARTIAL_DEFENSIVE_ALIGNMENT':
+      return 'Partial Defensive Alignment';
     case 'NO_CLEAR_SCRIPT':
       return 'No Clear Script';
+    case 'PARTIAL_HOME_GOAL_CONTROL':
+  return 'Partial Home Goal Control';
     default:
       return script;
   }

@@ -51,6 +51,12 @@ export default function HomePage() {
     console.log('Analysis result:', result);
   }
 
+  function handleReturnToInput() {
+    setValidationErrors([]);
+    setAnalysisResult(null);
+    setViewMode('INPUT');
+  }
+
   function handleReset() {
     setFormData(initialFormState);
     setAnalysisResult(null);
@@ -98,7 +104,10 @@ export default function HomePage() {
         )}
 
         {viewMode === 'ANALYSIS' && analysisResult && (
-          <AnalysisDashboard result={analysisResult} onReset={handleReset} />
+          <AnalysisDashboard
+            result={analysisResult}
+            onReset={handleReturnToInput}
+          />
         )}
       </section>
     </main>

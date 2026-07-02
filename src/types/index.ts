@@ -129,8 +129,10 @@ export type DetectedScript =
   | 'CLEAN_SHEET_MACHINE'
   | 'CHAOTIC_SHOOTOUT'
   | 'DEFENSIVE_GRIDLOCK'
+  | 'PARTIAL_GOAL_ALIGNMENT'
+  | 'PARTIAL_DEFENSIVE_ALIGNMENT'
+  | 'PARTIAL_HOME_GOAL_CONTROL'
   | 'NO_CLEAR_SCRIPT';
-
 export type MarketGroupKey = 'RESULT' | 'GOALS' | 'SCORING' | 'CORRELATION';
 
 export type MarketSignalDirection =

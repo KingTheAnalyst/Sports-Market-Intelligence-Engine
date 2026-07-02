@@ -5,6 +5,7 @@ import {
   analyzeMarketGroups,
   buildSignalDiagnostics,
   getScriptConfirmation,
+  type MarketGroupAnalysis,
   type ScriptConfirmation,
 } from './marketGroups';
 import { normalizeOdds } from './normalization';
@@ -72,6 +73,18 @@ function buildRecommendation(
     marketAlignmentScore,
     rationale,
   };
+}
+
+function isPartialAlignmentScript(script: MatchScript): boolean {
+  return (
+    script === 'PARTIAL_GOAL_ALIGNMENT' ||
+    script === 'PARTIAL_DEFENSIVE_ALIGNMENT' ||
+    script === 'PARTIAL_HOME_GOAL_CONTROL'
+  );
+}
+
+function signalIsUsable(strength: number): boolean {
+  return strength >= 52;
 }
 
 function detectTrapRisk(params: {
@@ -163,15 +176,20 @@ function runMatchScripts(params: {
   const bttsYesStrong = normalized.btts.yes >= 0.52;
   const bttsNoStrong = normalized.btts.no >= 0.55;
 
+  const over25Soft = overUnder25 !== undefined && overUnder25.over >= 0.52;
   const over25Strong = overUnder25 !== undefined && overUnder25.over >= 0.55;
   const over25VeryStrong =
     overUnder25 !== undefined && overUnder25.over >= 0.6;
+
+  const under25Soft = overUnder25 !== undefined && overUnder25.under >= 0.52;
   const under25Strong =
     overUnder25 !== undefined && overUnder25.under >= 0.55;
   const under25VeryStrong =
     overUnder25 !== undefined && overUnder25.under >= 0.6;
 
   const over35Support = overUnder35 !== undefined && overUnder35.over >= 0.4;
+
+  const homeSafety = normalized.doubleChance.homeDraw >= 0.6;
 
   const ladderUsable =
     goalLadderProfile.ladderIntegrityScore >= 60 &&
@@ -287,6 +305,54 @@ function runMatchScripts(params: {
     };
   }
 
+  if (homeStrong && over25Soft && homeSafety && ladderUsable) {
+    const supportingSignals = [
+      normalized.matchWinner.home * 100,
+      overUnder25.over * 100,
+      normalized.doubleChance.homeDraw * 100,
+    ];
+
+    if (normalized.btts.no >= 0.52) {
+      supportingSignals.push(normalized.btts.no * 100);
+    }
+
+    const averageScore =
+      supportingSignals.reduce((sum, strength) => sum + strength, 0) /
+      supportingSignals.length;
+
+    return {
+      script: 'PARTIAL_HOME_GOAL_CONTROL',
+      narrative:
+        'The market shows partial home goal control. Home strength, high-goal pressure, and home-side protection are aligned. This suggests possible one-sided home scoring pressure, but it is not clean enough to promote as a full candidate. Treat this as a monitor signal, not a value-bet signal.',
+      baseScore: clampScore(averageScore),
+      recommendations: [],
+    };
+  }
+
+  if (over25Soft && normalized.btts.yes >= 0.52 && ladderUsable) {
+    return {
+      script: 'PARTIAL_GOAL_ALIGNMENT',
+      narrative:
+        'The market shows partial goal alignment. The goal market and BTTS market both lean toward scoring activity, but the result market is not clean enough to support a full candidate. Treat this as a monitor signal, not a value-bet signal.',
+      baseScore: clampScore(
+        (overUnder25.over * 100 + normalized.btts.yes * 100) / 2
+      ),
+      recommendations: [],
+    };
+  }
+
+  if (under25Soft && normalized.btts.no >= 0.52 && ladderUsable) {
+    return {
+      script: 'PARTIAL_DEFENSIVE_ALIGNMENT',
+      narrative:
+        'The market shows partial defensive alignment. The goal market and BTTS market both lean toward lower scoring, but the result market is not clean enough to support a full candidate. Treat this as a monitor signal, not a value-bet signal.',
+      baseScore: clampScore(
+        (overUnder25.under * 100 + normalized.btts.no * 100) / 2
+      ),
+      recommendations: [],
+    };
+  }
+
   return {
     script: 'NO_CLEAR_SCRIPT',
     narrative:
@@ -294,6 +360,91 @@ function runMatchScripts(params: {
     baseScore: 0,
     recommendations: [],
   };
+}
+
+function applyPartialAlignmentFallback(params: {
+  scriptResult: ScriptResult;
+  marketGroupAnalysis: MarketGroupAnalysis;
+}): ScriptResult {
+  const { scriptResult, marketGroupAnalysis } = params;
+
+  if (scriptResult.script !== 'NO_CLEAR_SCRIPT') {
+    return scriptResult;
+  }
+
+  const resultSignal = marketGroupAnalysis.resultSignal;
+  const goalSignal = marketGroupAnalysis.goalSignal;
+  const scoringSignal = marketGroupAnalysis.scoringSignal;
+  const correlationSignal = marketGroupAnalysis.correlationSignal;
+
+  const hasHomeGoalControl =
+    resultSignal.direction === 'HOME_STRENGTH' &&
+    goalSignal.direction === 'HIGH_GOALS' &&
+    correlationSignal.direction === 'HOME_SAFETY' &&
+    signalIsUsable(resultSignal.strength) &&
+    signalIsUsable(goalSignal.strength) &&
+    signalIsUsable(correlationSignal.strength);
+
+  const hasHighGoalAlignment =
+    goalSignal.direction === 'HIGH_GOALS' &&
+    scoringSignal.direction === 'BTTS_YES' &&
+    signalIsUsable(goalSignal.strength) &&
+    signalIsUsable(scoringSignal.strength);
+
+  const hasDefensiveAlignment =
+    goalSignal.direction === 'LOW_GOALS' &&
+    scoringSignal.direction === 'BTTS_NO' &&
+    signalIsUsable(goalSignal.strength) &&
+    signalIsUsable(scoringSignal.strength);
+
+  if (hasHomeGoalControl) {
+    const supportingSignals = [
+      resultSignal.strength,
+      goalSignal.strength,
+      correlationSignal.strength,
+    ];
+
+    if (
+      scoringSignal.direction === 'BTTS_NO' &&
+      signalIsUsable(scoringSignal.strength)
+    ) {
+      supportingSignals.push(scoringSignal.strength);
+    }
+
+    const averageScore =
+      supportingSignals.reduce((sum, strength) => sum + strength, 0) /
+      supportingSignals.length;
+
+    return {
+      script: 'PARTIAL_HOME_GOAL_CONTROL',
+      narrative:
+        'The market shows partial home goal control. Home strength, high-goal pressure, and home-side protection are aligned. This suggests possible one-sided home scoring pressure, but it is not clean enough to promote as a full candidate. Treat this as a monitor signal, not a value-bet signal.',
+      baseScore: clampScore(averageScore),
+      recommendations: [],
+    };
+  }
+
+  if (hasHighGoalAlignment) {
+    return {
+      script: 'PARTIAL_GOAL_ALIGNMENT',
+      narrative:
+        'The market shows partial goal alignment. The goal market and BTTS market both lean toward scoring activity, but the result market is not clean enough to support a full candidate. Treat this as a monitor signal, not a value-bet signal.',
+      baseScore: clampScore((goalSignal.strength + scoringSignal.strength) / 2),
+      recommendations: [],
+    };
+  }
+
+  if (hasDefensiveAlignment) {
+    return {
+      script: 'PARTIAL_DEFENSIVE_ALIGNMENT',
+      narrative:
+        'The market shows partial defensive alignment. The goal market and BTTS market both lean toward lower scoring, but the result market is not clean enough to support a full candidate. Treat this as a monitor signal, not a value-bet signal.',
+      baseScore: clampScore((goalSignal.strength + scoringSignal.strength) / 2),
+      recommendations: [],
+    };
+  }
+
+  return scriptResult;
 }
 
 function applyScoring(params: {
@@ -321,14 +472,6 @@ function applyScoring(params: {
     };
   }
 
-  if (!scriptConfirmation.hasMinimumConfirmation) {
-    return {
-      actionability: 'NO_BET',
-      marketAlignmentScore: 0,
-      rankedRecommendations: [],
-    };
-  }
-
   const ladderBonus =
     goalLadderProfile.curveShape === 'SMOOTH' &&
     goalLadderProfile.ladderIntegrityScore >= 80
@@ -343,6 +486,22 @@ function applyScoring(params: {
     return {
       actionability: 'AVOID',
       marketAlignmentScore,
+      rankedRecommendations: [],
+    };
+  }
+
+  if (isPartialAlignmentScript(scriptResult.script)) {
+    return {
+      actionability: 'MONITOR',
+      marketAlignmentScore,
+      rankedRecommendations: [],
+    };
+  }
+
+  if (!scriptConfirmation.hasMinimumConfirmation) {
+    return {
+      actionability: 'NO_BET',
+      marketAlignmentScore: 0,
       rankedRecommendations: [],
     };
   }
@@ -381,31 +540,31 @@ export function analyzeOdds(input: RawOddsFormState): EngineAnalysisResult {
   if (!validation.isValid || !validation.sanitizedOdds) {
     const validationWarnings = validation.errors.map((error) => error.message);
 
-return {
-  detectedScript: 'NO_CLEAR_SCRIPT',
-  matchNarrative:
-    'Analysis could not run because the form contains invalid or incomplete odds.',
-  actionability: 'NO_BET',
-  marketAlignmentScore: 0,
-  dataQualityScore: 0,
-  arbitrageDetected: false,
-  highVolatilityWarning: false,
-  volatilityWarning: true,
-  goalLadderProfile: createEmptyGoalLadderProfile(),
-  trapRiskProfile: {
-    level: 'HIGH',
-    reasons: validationWarnings,
-    confidencePenalty: 100,
-    blocksRecommendation: true,
-  },
-  signalDiagnostics: {
-    signals: [],
-    promotionBlockers: validationWarnings,
-    confirmationSummary: 'Analysis could not run because validation failed.',
-  },
-  rankedRecommendations: [],
-  warnings: validationWarnings,
-};
+    return {
+      detectedScript: 'NO_CLEAR_SCRIPT',
+      matchNarrative:
+        'Analysis could not run because the form contains invalid or incomplete odds.',
+      actionability: 'NO_BET',
+      marketAlignmentScore: 0,
+      dataQualityScore: 0,
+      arbitrageDetected: false,
+      highVolatilityWarning: false,
+      volatilityWarning: true,
+      goalLadderProfile: createEmptyGoalLadderProfile(),
+      trapRiskProfile: {
+        level: 'HIGH',
+        reasons: validationWarnings,
+        confidencePenalty: 100,
+        blocksRecommendation: true,
+      },
+      signalDiagnostics: {
+        signals: [],
+        promotionBlockers: validationWarnings,
+        confirmationSummary: 'Analysis could not run because validation failed.',
+      },
+      rankedRecommendations: [],
+      warnings: validationWarnings,
+    };
   }
 
   const normalization = normalizeOdds(validation.sanitizedOdds);
@@ -423,36 +582,44 @@ return {
     highVolatilityWarning: normalization.highVolatilityWarning,
   });
 
-  const scriptResult = runMatchScripts({
+  const initialScriptResult = runMatchScripts({
     normalized,
     goalLadderProfile,
   });
 
-const scriptConfirmation = getScriptConfirmation(
-  scriptResult.script,
-  marketGroupAnalysis
-);
+  const scriptResult = applyPartialAlignmentFallback({
+    scriptResult: initialScriptResult,
+    marketGroupAnalysis,
+  });
 
-const signalDiagnostics = buildSignalDiagnostics({
-  script: scriptResult.script,
-  confirmation: scriptConfirmation,
-  analysis: marketGroupAnalysis,
-});
+  const scriptConfirmation = getScriptConfirmation(
+    scriptResult.script,
+    marketGroupAnalysis
+  );
 
-const scoring = applyScoring({
-  scriptResult,
-  scriptConfirmation,
-  trapRiskProfile,
-  goalLadderProfile,
-});
+  const signalDiagnostics = buildSignalDiagnostics({
+    script: scriptResult.script,
+    confirmation: scriptConfirmation,
+    analysis: marketGroupAnalysis,
+  });
 
-  const confirmationWarning =
+  const scoring = applyScoring({
+    scriptResult,
+    scriptConfirmation,
+    trapRiskProfile,
+    goalLadderProfile,
+  });
+
+  const shouldRequireFullConfirmation =
     scriptResult.script !== 'NO_CLEAR_SCRIPT' &&
-    !scriptConfirmation.hasMinimumConfirmation
-      ? [
-          `Cross-market confirmation failed: only ${scriptConfirmation.confirmationCount} independent market group(s) confirmed the detected script.`,
-        ]
-      : [];
+    !isPartialAlignmentScript(scriptResult.script) &&
+    !scriptConfirmation.hasMinimumConfirmation;
+
+  const confirmationWarning = shouldRequireFullConfirmation
+    ? [
+        `Cross-market confirmation failed: only ${scriptConfirmation.confirmationCount} independent market group(s) confirmed the detected script.`,
+      ]
+    : [];
 
   const warnings = [
     ...normalization.warnings,
@@ -473,34 +640,30 @@ const scoring = applyScoring({
     )
   );
 
-  const confirmedScript: MatchScript =
-    scriptResult.script === 'NO_CLEAR_SCRIPT' ||
-    scriptConfirmation.hasMinimumConfirmation
-      ? scriptResult.script
-      : 'NO_CLEAR_SCRIPT';
+  const confirmedScript: MatchScript = shouldRequireFullConfirmation
+    ? 'NO_CLEAR_SCRIPT'
+    : scriptResult.script;
 
-  const finalNarrative =
-    scriptResult.script !== 'NO_CLEAR_SCRIPT' &&
-    !scriptConfirmation.hasMinimumConfirmation
-      ? 'No reliable betting edge detected. A possible script appeared, but it did not receive enough independent cross-market confirmation.'
-      : scriptResult.narrative;
+  const finalNarrative = shouldRequireFullConfirmation
+    ? 'No reliable betting edge detected. A possible script appeared, but it did not receive enough independent cross-market confirmation.'
+    : scriptResult.narrative;
 
-return {
-  detectedScript: confirmedScript,
-  matchNarrative: finalNarrative,
-  actionability: scoring.actionability,
-  marketAlignmentScore: scoring.marketAlignmentScore,
-  dataQualityScore,
-  arbitrageDetected: normalization.arbitrageDetected,
-  highVolatilityWarning: normalization.highVolatilityWarning,
-  volatilityWarning:
-    trapRiskProfile.level !== 'LOW' ||
-    marketGroupAnalysis.contradictionWarnings.length > 0 ||
-    !scriptConfirmation.hasMinimumConfirmation,
-  goalLadderProfile,
-  trapRiskProfile,
-  signalDiagnostics,
-  rankedRecommendations: scoring.rankedRecommendations,
-  warnings: Array.from(new Set(warnings)),
-};
+  return {
+    detectedScript: confirmedScript,
+    matchNarrative: finalNarrative,
+    actionability: scoring.actionability,
+    marketAlignmentScore: scoring.marketAlignmentScore,
+    dataQualityScore,
+    arbitrageDetected: normalization.arbitrageDetected,
+    highVolatilityWarning: normalization.highVolatilityWarning,
+    volatilityWarning:
+      trapRiskProfile.level !== 'LOW' ||
+      marketGroupAnalysis.contradictionWarnings.length > 0 ||
+      shouldRequireFullConfirmation,
+    goalLadderProfile,
+    trapRiskProfile,
+    signalDiagnostics,
+    rankedRecommendations: scoring.rankedRecommendations,
+    warnings: Array.from(new Set(warnings)),
+  };
 }
