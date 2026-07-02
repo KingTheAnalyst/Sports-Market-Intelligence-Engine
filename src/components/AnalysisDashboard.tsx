@@ -1,6 +1,7 @@
 // src/components/AnalysisDashboard.tsx
 
 import type { EngineAnalysisResult } from '../types';
+import { SignalDiagnosticsPanel } from './SignalDiagnosticsPanel';
 
 interface AnalysisDashboardProps {
   result: EngineAnalysisResult;
@@ -292,6 +293,8 @@ export function AnalysisDashboard({ result, onReset }: AnalysisDashboardProps) {
           </div>
         </div>
       </section>
+
+      <SignalDiagnosticsPanel result={result} />
 
       <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
         <div>

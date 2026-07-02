@@ -3,25 +3,14 @@
 import type {
   DetectedScript,
   GoalLadderProfile,
+  MarketGroupDiagnostic,
+  MarketGroupKey,
+  MarketSignalDirection,
   NormalizedGoalLine,
   NormalizedProbabilities,
+  SignalDiagnostics,
+  SignalStrengthLevel,
 } from '../types';
-
-export type MarketGroupKey = 'RESULT' | 'GOALS' | 'SCORING' | 'CORRELATION';
-
-export type MarketSignalDirection =
-  | 'HOME_STRENGTH'
-  | 'AWAY_STRENGTH'
-  | 'BALANCED_RESULT'
-  | 'DRAW_LEAN'
-  | 'HIGH_GOALS'
-  | 'LOW_GOALS'
-  | 'BTTS_YES'
-  | 'BTTS_NO'
-  | 'HOME_SAFETY'
-  | 'AWAY_SAFETY'
-  | 'RESULT_VOLATILITY'
-  | 'NEUTRAL';
 
 export interface MarketGroupSignal {
   group: MarketGroupKey;
@@ -68,6 +57,48 @@ function createNeutralSignal(
   };
 }
 
+function getStrengthLevel(signal: MarketGroupSignal): SignalStrengthLevel {
+  if (signal.direction === 'NEUTRAL') {
+    return 'NEUTRAL';
+  }
+
+  if (signal.strength >= 70) {
+    return 'STRONG';
+  }
+
+  if (signal.strength >= 52) {
+    return 'MODERATE';
+  }
+
+  return 'WEAK';
+}
+
+function getGroupLabel(group: MarketGroupKey): string {
+  switch (group) {
+    case 'RESULT':
+      return 'Result Market';
+    case 'GOALS':
+      return 'Goal Market';
+    case 'SCORING':
+      return 'Team Scoring Market';
+    case 'CORRELATION':
+      return 'Correlation Market';
+    default:
+      return group;
+  }
+}
+
+function toDiagnostic(signal: MarketGroupSignal): MarketGroupDiagnostic {
+  return {
+    group: signal.group,
+    label: getGroupLabel(signal.group),
+    direction: signal.direction,
+    strength: signal.strength,
+    strengthLevel: getStrengthLevel(signal),
+    reason: signal.reason,
+  };
+}
+
 function analyzeResultGroup(
   probabilities: NormalizedProbabilities
 ): MarketGroupSignal {
@@ -96,7 +127,28 @@ function analyzeResultGroup(
       group: 'RESULT',
       direction: 'DRAW_LEAN',
       strength: toScore(draw),
-      reason: 'The draw price is meaningful enough to support a tight match script.',
+      reason:
+        'The draw price is meaningful enough to support a tight match script.',
+    };
+  }
+
+  if (home >= 0.45) {
+    return {
+      group: 'RESULT',
+      direction: 'HOME_STRENGTH',
+      strength: toScore(home),
+      reason:
+        'The 1X2 market shows a moderate home lean, but not a dominant favorite.',
+    };
+  }
+
+  if (away >= 0.45) {
+    return {
+      group: 'RESULT',
+      direction: 'AWAY_STRENGTH',
+      strength: toScore(away),
+      reason:
+        'The 1X2 market shows a moderate away lean, but not a dominant favorite.',
     };
   }
 
@@ -104,7 +156,7 @@ function analyzeResultGroup(
     return {
       group: 'RESULT',
       direction: 'BALANCED_RESULT',
-      strength: 70,
+      strength: 60,
       reason: 'The 1X2 market does not show a dominant structural favorite.',
     };
   }
@@ -148,6 +200,16 @@ function analyzeGoalGroup(
     };
   }
 
+  if (line25.over >= 0.52) {
+    return {
+      group: 'GOALS',
+      direction: 'HIGH_GOALS',
+      strength: toScore(line25.over),
+      reason:
+        'The goal market shows a slight Over lean, but it is below strong confirmation.',
+    };
+  }
+
   if (line25.under >= 0.55) {
     return {
       group: 'GOALS',
@@ -155,6 +217,16 @@ function analyzeGoalGroup(
       strength: toScore(line25.under),
       reason:
         'The Under 2.5 market is supported by the available goal ladder structure.',
+    };
+  }
+
+  if (line25.under >= 0.52) {
+    return {
+      group: 'GOALS',
+      direction: 'LOW_GOALS',
+      strength: toScore(line25.under),
+      reason:
+        'The goal market shows a slight Under lean, but it is below strong confirmation.',
     };
   }
 
@@ -187,6 +259,26 @@ function analyzeScoringGroup(
     };
   }
 
+  if (yes >= 0.5) {
+    return {
+      group: 'SCORING',
+      direction: 'BTTS_YES',
+      strength: toScore(yes),
+      reason:
+        'The BTTS market has a slight Yes lean, but not enough for strong confirmation.',
+    };
+  }
+
+  if (no >= 0.5) {
+    return {
+      group: 'SCORING',
+      direction: 'BTTS_NO',
+      strength: toScore(no),
+      reason:
+        'The BTTS market has a slight No lean, but not enough for strong confirmation.',
+    };
+  }
+
   return createNeutralSignal(
     'SCORING',
     'The BTTS market does not provide a strong scoring signal.'
@@ -213,6 +305,26 @@ function analyzeCorrelationGroup(
       direction: 'AWAY_SAFETY',
       strength: toScore(drawAway),
       reason: 'Double Chance supports away-side protection.',
+    };
+  }
+
+  if (homeDraw >= 0.6) {
+    return {
+      group: 'CORRELATION',
+      direction: 'HOME_SAFETY',
+      strength: toScore(homeDraw),
+      reason:
+        'Double Chance shows moderate home-side protection, but it is correlated with 1X2.',
+    };
+  }
+
+  if (drawAway >= 0.6) {
+    return {
+      group: 'CORRELATION',
+      direction: 'AWAY_SAFETY',
+      strength: toScore(drawAway),
+      reason:
+        'Double Chance shows moderate away-side protection, but it is correlated with 1X2.',
     };
   }
 
@@ -266,7 +378,10 @@ function signalMatches(
   signal: MarketGroupSignal,
   expectedDirections: MarketSignalDirection[]
 ): boolean {
-  return expectedDirections.includes(signal.direction);
+  const hasExpectedDirection = expectedDirections.includes(signal.direction);
+  const hasMinimumStrength = signal.strength >= 52;
+
+  return hasExpectedDirection && hasMinimumStrength;
 }
 
 export function getScriptConfirmation(
@@ -339,5 +454,81 @@ export function getScriptConfirmation(
     confirmingGroups,
     confirmationCount: confirmingGroups.length,
     hasMinimumConfirmation: confirmingGroups.length >= minimumRequiredGroups,
+  };
+}
+
+function getPromotionBlockers(params: {
+  script: DetectedScript;
+  confirmation: ScriptConfirmation;
+  analysis: MarketGroupAnalysis;
+}): string[] {
+  const { script, confirmation, analysis } = params;
+  const blockers: string[] = [];
+
+  if (script === 'NO_CLEAR_SCRIPT') {
+    blockers.push(
+      'No primary match script reached the required threshold for a strong market read.'
+    );
+  }
+
+  if (script !== 'NO_CLEAR_SCRIPT' && !confirmation.hasMinimumConfirmation) {
+    blockers.push(
+      `Only ${confirmation.confirmationCount} independent market group(s) confirmed the detected script.`
+    );
+  }
+
+  const diagnostics = [
+    analysis.resultSignal,
+    analysis.goalSignal,
+    analysis.scoringSignal,
+    analysis.correlationSignal,
+  ];
+
+  diagnostics.forEach((signal) => {
+    if (signal.direction === 'NEUTRAL') {
+      blockers.push(`${getGroupLabel(signal.group)} is neutral.`);
+    }
+
+if (signal.direction !== 'NEUTRAL' && signal.strength < 52) {
+  blockers.push(
+    `${getGroupLabel(signal.group)} is only a weak signal at ${signal.strength}/100.`
+  );
+}
+  });
+
+  return blockers;
+}
+
+export function buildSignalDiagnostics(params: {
+  script: DetectedScript;
+  confirmation: ScriptConfirmation;
+  analysis: MarketGroupAnalysis;
+}): SignalDiagnostics {
+  const { script, confirmation, analysis } = params;
+
+  const signals = [
+    toDiagnostic(analysis.resultSignal),
+    toDiagnostic(analysis.goalSignal),
+    toDiagnostic(analysis.scoringSignal),
+    toDiagnostic(analysis.correlationSignal),
+  ];
+
+  const promotionBlockers = getPromotionBlockers({
+    script,
+    confirmation,
+    analysis,
+  });
+
+  const confirmationSummary =
+    script === 'NO_CLEAR_SCRIPT'
+      ? 'No script received enough strong market evidence to be promoted.'
+      : confirmation.hasMinimumConfirmation
+        ? `${confirmation.confirmationCount} independent market group(s) confirmed the detected script.`
+        : `The detected script was not promoted because only ${confirmation.confirmationCount} independent market group(s) confirmed it.`;
+
+  return {
+    signals,
+    promotionBlockers: Array.from(new Set(promotionBlockers)),
+    confirmationSummary,
   };
 }

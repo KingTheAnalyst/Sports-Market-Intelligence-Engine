@@ -131,6 +131,39 @@ export type DetectedScript =
   | 'DEFENSIVE_GRIDLOCK'
   | 'NO_CLEAR_SCRIPT';
 
+export type MarketGroupKey = 'RESULT' | 'GOALS' | 'SCORING' | 'CORRELATION';
+
+export type MarketSignalDirection =
+  | 'HOME_STRENGTH'
+  | 'AWAY_STRENGTH'
+  | 'BALANCED_RESULT'
+  | 'DRAW_LEAN'
+  | 'HIGH_GOALS'
+  | 'LOW_GOALS'
+  | 'BTTS_YES'
+  | 'BTTS_NO'
+  | 'HOME_SAFETY'
+  | 'AWAY_SAFETY'
+  | 'RESULT_VOLATILITY'
+  | 'NEUTRAL';
+
+export type SignalStrengthLevel = 'STRONG' | 'MODERATE' | 'WEAK' | 'NEUTRAL';
+
+export interface MarketGroupDiagnostic {
+  group: MarketGroupKey;
+  label: string;
+  direction: MarketSignalDirection;
+  strength: number;
+  strengthLevel: SignalStrengthLevel;
+  reason: string;
+}
+
+export interface SignalDiagnostics {
+  signals: MarketGroupDiagnostic[];
+  promotionBlockers: string[];
+  confirmationSummary: string;
+}
+
 export interface TrapRiskProfile {
   level: TrapRiskLevel;
   reasons: string[];
@@ -157,6 +190,7 @@ export interface EngineAnalysisResult {
   volatilityWarning: boolean;
   goalLadderProfile: GoalLadderProfile;
   trapRiskProfile: TrapRiskProfile;
+  signalDiagnostics: SignalDiagnostics;
   rankedRecommendations: Recommendation[];
   warnings: string[];
 }

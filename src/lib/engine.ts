@@ -3,6 +3,7 @@
 import { analyzeGoalLadder } from './goalLadder';
 import {
   analyzeMarketGroups,
+  buildSignalDiagnostics,
   getScriptConfirmation,
   type ScriptConfirmation,
 } from './marketGroups';
@@ -380,26 +381,31 @@ export function analyzeOdds(input: RawOddsFormState): EngineAnalysisResult {
   if (!validation.isValid || !validation.sanitizedOdds) {
     const validationWarnings = validation.errors.map((error) => error.message);
 
-    return {
-      detectedScript: 'NO_CLEAR_SCRIPT',
-      matchNarrative:
-        'Analysis could not run because the form contains invalid or incomplete odds.',
-      actionability: 'NO_BET',
-      marketAlignmentScore: 0,
-      dataQualityScore: 0,
-      arbitrageDetected: false,
-      highVolatilityWarning: false,
-      volatilityWarning: true,
-      goalLadderProfile: createEmptyGoalLadderProfile(),
-      trapRiskProfile: {
-        level: 'HIGH',
-        reasons: validationWarnings,
-        confidencePenalty: 100,
-        blocksRecommendation: true,
-      },
-      rankedRecommendations: [],
-      warnings: validationWarnings,
-    };
+return {
+  detectedScript: 'NO_CLEAR_SCRIPT',
+  matchNarrative:
+    'Analysis could not run because the form contains invalid or incomplete odds.',
+  actionability: 'NO_BET',
+  marketAlignmentScore: 0,
+  dataQualityScore: 0,
+  arbitrageDetected: false,
+  highVolatilityWarning: false,
+  volatilityWarning: true,
+  goalLadderProfile: createEmptyGoalLadderProfile(),
+  trapRiskProfile: {
+    level: 'HIGH',
+    reasons: validationWarnings,
+    confidencePenalty: 100,
+    blocksRecommendation: true,
+  },
+  signalDiagnostics: {
+    signals: [],
+    promotionBlockers: validationWarnings,
+    confirmationSummary: 'Analysis could not run because validation failed.',
+  },
+  rankedRecommendations: [],
+  warnings: validationWarnings,
+};
   }
 
   const normalization = normalizeOdds(validation.sanitizedOdds);
@@ -422,17 +428,23 @@ export function analyzeOdds(input: RawOddsFormState): EngineAnalysisResult {
     goalLadderProfile,
   });
 
-  const scriptConfirmation = getScriptConfirmation(
-    scriptResult.script,
-    marketGroupAnalysis
-  );
+const scriptConfirmation = getScriptConfirmation(
+  scriptResult.script,
+  marketGroupAnalysis
+);
 
-  const scoring = applyScoring({
-    scriptResult,
-    scriptConfirmation,
-    trapRiskProfile,
-    goalLadderProfile,
-  });
+const signalDiagnostics = buildSignalDiagnostics({
+  script: scriptResult.script,
+  confirmation: scriptConfirmation,
+  analysis: marketGroupAnalysis,
+});
+
+const scoring = applyScoring({
+  scriptResult,
+  scriptConfirmation,
+  trapRiskProfile,
+  goalLadderProfile,
+});
 
   const confirmationWarning =
     scriptResult.script !== 'NO_CLEAR_SCRIPT' &&
@@ -473,21 +485,22 @@ export function analyzeOdds(input: RawOddsFormState): EngineAnalysisResult {
       ? 'No reliable betting edge detected. A possible script appeared, but it did not receive enough independent cross-market confirmation.'
       : scriptResult.narrative;
 
-  return {
-    detectedScript: confirmedScript,
-    matchNarrative: finalNarrative,
-    actionability: scoring.actionability,
-    marketAlignmentScore: scoring.marketAlignmentScore,
-    dataQualityScore,
-    arbitrageDetected: normalization.arbitrageDetected,
-    highVolatilityWarning: normalization.highVolatilityWarning,
-    volatilityWarning:
-      trapRiskProfile.level !== 'LOW' ||
-      marketGroupAnalysis.contradictionWarnings.length > 0 ||
-      !scriptConfirmation.hasMinimumConfirmation,
-    goalLadderProfile,
-    trapRiskProfile,
-    rankedRecommendations: scoring.rankedRecommendations,
-    warnings: Array.from(new Set(warnings)),
-  };
+return {
+  detectedScript: confirmedScript,
+  matchNarrative: finalNarrative,
+  actionability: scoring.actionability,
+  marketAlignmentScore: scoring.marketAlignmentScore,
+  dataQualityScore,
+  arbitrageDetected: normalization.arbitrageDetected,
+  highVolatilityWarning: normalization.highVolatilityWarning,
+  volatilityWarning:
+    trapRiskProfile.level !== 'LOW' ||
+    marketGroupAnalysis.contradictionWarnings.length > 0 ||
+    !scriptConfirmation.hasMinimumConfirmation,
+  goalLadderProfile,
+  trapRiskProfile,
+  signalDiagnostics,
+  rankedRecommendations: scoring.rankedRecommendations,
+  warnings: Array.from(new Set(warnings)),
+};
 }
