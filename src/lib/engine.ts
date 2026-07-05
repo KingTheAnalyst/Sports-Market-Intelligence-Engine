@@ -16,6 +16,7 @@ import type {
   DetectedScript,
   EngineAnalysisResult,
   GoalLadderProfile,
+  MonitorSignal,
   NormalizedGoalLine,
   NormalizedProbabilities,
   RawOddsFormState,
@@ -70,7 +71,23 @@ function buildRecommendation(
     id,
     market,
     selection,
-    marketAlignmentScore,
+    marketAlignmentScore: clampScore(marketAlignmentScore),
+    rationale,
+  };
+}
+
+function buildMonitorSignal(
+  id: string,
+  market: string,
+  selection: string,
+  marketAlignmentScore: number,
+  rationale: string
+): MonitorSignal {
+  return {
+    id,
+    market,
+    selection,
+    marketAlignmentScore: clampScore(marketAlignmentScore),
     rationale,
   };
 }
@@ -87,12 +104,22 @@ function signalIsUsable(strength: number): boolean {
   return strength >= 52;
 }
 
+function getUniqueItems(items: string[]): string[] {
+  return Array.from(new Set(items.filter(Boolean)));
+}
+
 function detectTrapRisk(params: {
   normalized: NormalizedProbabilities;
   goalLadderProfile: GoalLadderProfile;
+  arbitrageDetected: boolean;
   highVolatilityWarning: boolean;
 }): TrapRiskProfile {
-  const { normalized, goalLadderProfile, highVolatilityWarning } = params;
+  const {
+    normalized,
+    goalLadderProfile,
+    arbitrageDetected,
+    highVolatilityWarning,
+  } = params;
 
   const reasons: string[] = [...goalLadderProfile.warnings];
   let confidencePenalty = 0;
@@ -121,6 +148,13 @@ function detectTrapRisk(params: {
   if (goalLadderProfile.ladderIntegrityScore < 60) {
     confidencePenalty += 15;
     reasons.push('Goal ladder integrity is below the reliable threshold.');
+  }
+
+  if (arbitrageDetected) {
+    confidencePenalty += 10;
+    reasons.push(
+      'At least one market appears under-round, which may indicate a typo, stale price, or arbitrage-like pricing.'
+    );
   }
 
   if (highVolatilityWarning) {
@@ -153,7 +187,7 @@ function detectTrapRisk(params: {
 
   return {
     level,
-    reasons,
+    reasons: getUniqueItems(reasons),
     confidencePenalty,
     blocksRecommendation: level === 'HIGH',
   };
@@ -188,7 +222,6 @@ function runMatchScripts(params: {
     overUnder25 !== undefined && overUnder25.under >= 0.6;
 
   const over35Support = overUnder35 !== undefined && overUnder35.over >= 0.4;
-
   const homeSafety = normalized.doubleChance.homeDraw >= 0.6;
 
   const ladderUsable =
@@ -305,7 +338,7 @@ function runMatchScripts(params: {
     };
   }
 
-  if (homeStrong && over25Soft && homeSafety && ladderUsable) {
+  if (homeStrong && over25Soft && homeSafety && ladderUsable && overUnder25) {
     const supportingSignals = [
       normalized.matchWinner.home * 100,
       overUnder25.over * 100,
@@ -329,7 +362,7 @@ function runMatchScripts(params: {
     };
   }
 
-  if (over25Soft && normalized.btts.yes >= 0.52 && ladderUsable) {
+  if (over25Soft && normalized.btts.yes >= 0.52 && ladderUsable && overUnder25) {
     return {
       script: 'PARTIAL_GOAL_ALIGNMENT',
       narrative:
@@ -341,7 +374,7 @@ function runMatchScripts(params: {
     };
   }
 
-  if (under25Soft && normalized.btts.no >= 0.52 && ladderUsable) {
+  if (under25Soft && normalized.btts.no >= 0.52 && ladderUsable && overUnder25) {
     return {
       script: 'PARTIAL_DEFENSIVE_ALIGNMENT',
       narrative:
@@ -447,6 +480,184 @@ function applyPartialAlignmentFallback(params: {
   return scriptResult;
 }
 
+function buildMonitorSignals(params: {
+  scriptResult: ScriptResult;
+  normalized: NormalizedProbabilities;
+  marketGroupAnalysis: MarketGroupAnalysis;
+  actionability: ActionabilityRating;
+}): MonitorSignal[] {
+  const { scriptResult, normalized, marketGroupAnalysis, actionability } =
+    params;
+
+  if (
+    actionability !== 'MONITOR' ||
+    !isPartialAlignmentScript(scriptResult.script)
+  ) {
+    return [];
+  }
+
+  const overUnder25 = getGoalLine(normalized.totalGoals, 2.5);
+  const overUnder35 = getGoalLine(normalized.totalGoals, 3.5);
+
+  const resultSignal = marketGroupAnalysis.resultSignal;
+  const goalSignal = marketGroupAnalysis.goalSignal;
+  const scoringSignal = marketGroupAnalysis.scoringSignal;
+  const correlationSignal = marketGroupAnalysis.correlationSignal;
+
+  const signals: MonitorSignal[] = [];
+
+  if (scriptResult.script === 'PARTIAL_HOME_GOAL_CONTROL') {
+    signals.push(
+      buildMonitorSignal(
+        'monitor_01',
+        'Match Winner',
+        'Home Win',
+        normalized.matchWinner.home * 100,
+        `Result signal: ${resultSignal.direction}. Home Win is the strongest result-side signal supporting the partial home-control read.`
+      )
+    );
+
+    signals.push(
+      buildMonitorSignal(
+        'monitor_02',
+        'Double Chance',
+        'Home or Draw',
+        normalized.doubleChance.homeDraw * 100,
+        `Correlation signal: ${correlationSignal.direction}. Home or Draw supports home-side protection, but it is not independent enough to create a full candidate by itself.`
+      )
+    );
+
+    if (overUnder25) {
+      signals.push(
+        buildMonitorSignal(
+          'monitor_03',
+          'Total Goals',
+          'Over 2.5',
+          overUnder25.over * 100,
+          `Goal signal: ${goalSignal.direction}. Over 2.5 shows goal pressure aligned with the home-strength read.`
+        )
+      );
+    }
+
+    if (overUnder35 && overUnder35.over >= 0.4) {
+      signals.push(
+        buildMonitorSignal(
+          'monitor_04',
+          'Total Goals',
+          'Over 3.5',
+          overUnder35.over * 100,
+          'Over 3.5 provides secondary goal-ladder support, but not enough for full promotion.'
+        )
+      );
+    }
+
+    const strongerBttsSide =
+      normalized.btts.no >= normalized.btts.yes
+        ? {
+            selection: 'No',
+            score: normalized.btts.no * 100,
+            rationale:
+              'BTTS No leans toward one-sided scoring pressure, which fits the partial home goal-control script.',
+          }
+        : {
+            selection: 'Yes',
+            score: normalized.btts.yes * 100,
+            rationale:
+              'BTTS Yes shows scoring activity, but it weakens the one-sided home-control read.',
+          };
+
+    signals.push(
+      buildMonitorSignal(
+        'monitor_05',
+        'Both Teams To Score',
+        strongerBttsSide.selection,
+        strongerBttsSide.score,
+        `Scoring signal: ${scoringSignal.direction}. ${strongerBttsSide.rationale}`
+      )
+    );
+  }
+
+  if (scriptResult.script === 'PARTIAL_GOAL_ALIGNMENT') {
+    if (overUnder25) {
+      signals.push(
+        buildMonitorSignal(
+          'monitor_01',
+          'Total Goals',
+          'Over 2.5',
+          overUnder25.over * 100,
+          `Goal signal: ${goalSignal.direction}. Over 2.5 is the main goal-market signal supporting the partial high-goal read.`
+        )
+      );
+    }
+
+    signals.push(
+      buildMonitorSignal(
+        'monitor_02',
+        'Both Teams To Score',
+        'Yes',
+        normalized.btts.yes * 100,
+        `Scoring signal: ${scoringSignal.direction}. BTTS Yes confirms scoring activity, but the result market is not clean enough for a candidate.`
+      )
+    );
+
+    if (overUnder35 && overUnder35.over >= 0.4) {
+      signals.push(
+        buildMonitorSignal(
+          'monitor_03',
+          'Total Goals',
+          'Over 3.5',
+          overUnder35.over * 100,
+          'Over 3.5 adds secondary support to the high-goal monitor read.'
+        )
+      );
+    }
+  }
+
+  if (scriptResult.script === 'PARTIAL_DEFENSIVE_ALIGNMENT') {
+    if (overUnder25) {
+      signals.push(
+        buildMonitorSignal(
+          'monitor_01',
+          'Total Goals',
+          'Under 2.5',
+          overUnder25.under * 100,
+          `Goal signal: ${goalSignal.direction}. Under 2.5 is the main goal-market signal supporting the partial defensive read.`
+        )
+      );
+    }
+
+    signals.push(
+      buildMonitorSignal(
+        'monitor_02',
+        'Both Teams To Score',
+        'No',
+        normalized.btts.no * 100,
+        `Scoring signal: ${scoringSignal.direction}. BTTS No confirms defensive pressure, but the result market is not clean enough for a candidate.`
+      )
+    );
+
+    if (normalized.matchWinner.draw >= 0.25) {
+      signals.push(
+        buildMonitorSignal(
+          'monitor_03',
+          'Match Result Context',
+          'Draw Lean',
+          normalized.matchWinner.draw * 100,
+          'Draw probability adds context to the defensive monitor read.'
+        )
+      );
+    }
+  }
+
+  return signals
+    .filter((signal) => signal.marketAlignmentScore >= 40)
+    .sort((a, b) => b.marketAlignmentScore - a.marketAlignmentScore)
+    .map((signal, index) => ({
+      ...signal,
+      id: `monitor_${String(index + 1).padStart(2, '0')}`,
+    }));
+}
+
 function applyScoring(params: {
   scriptResult: ScriptResult;
   scriptConfirmation: ScriptConfirmation;
@@ -534,6 +745,44 @@ function applyScoring(params: {
   };
 }
 
+function calculateDataQualityScore(params: {
+  goalLadderProfile: GoalLadderProfile;
+  trapRiskProfile: TrapRiskProfile;
+  arbitrageDetected: boolean;
+  highVolatilityWarning: boolean;
+  normalizationWarnings: string[];
+  contradictionWarnings: string[];
+  confirmationWarnings: string[];
+}): number {
+  const {
+    goalLadderProfile,
+    trapRiskProfile,
+    arbitrageDetected,
+    highVolatilityWarning,
+    normalizationWarnings,
+    contradictionWarnings,
+    confirmationWarnings,
+  } = params;
+
+  let score = goalLadderProfile.ladderIntegrityScore;
+
+  score -= Math.min(trapRiskProfile.confidencePenalty, 45);
+
+  if (arbitrageDetected) {
+    score -= 10;
+  }
+
+  if (highVolatilityWarning) {
+    score -= 10;
+  }
+
+  score -= Math.min(20, normalizationWarnings.length * 5);
+  score -= Math.min(15, contradictionWarnings.length * 8);
+  score -= Math.min(15, confirmationWarnings.length * 10);
+
+  return Math.max(0, Math.min(100, Math.round(score)));
+}
+
 export function analyzeOdds(input: RawOddsFormState): EngineAnalysisResult {
   const validation = validateOdds(input);
 
@@ -563,6 +812,7 @@ export function analyzeOdds(input: RawOddsFormState): EngineAnalysisResult {
         confirmationSummary: 'Analysis could not run because validation failed.',
       },
       rankedRecommendations: [],
+      monitorSignals: [],
       warnings: validationWarnings,
     };
   }
@@ -579,6 +829,7 @@ export function analyzeOdds(input: RawOddsFormState): EngineAnalysisResult {
   const trapRiskProfile = detectTrapRisk({
     normalized,
     goalLadderProfile,
+    arbitrageDetected: normalization.arbitrageDetected,
     highVolatilityWarning: normalization.highVolatilityWarning,
   });
 
@@ -610,6 +861,13 @@ export function analyzeOdds(input: RawOddsFormState): EngineAnalysisResult {
     goalLadderProfile,
   });
 
+  const monitorSignals = buildMonitorSignals({
+    scriptResult,
+    normalized,
+    marketGroupAnalysis,
+    actionability: scoring.actionability,
+  });
+
   const shouldRequireFullConfirmation =
     scriptResult.script !== 'NO_CLEAR_SCRIPT' &&
     !isPartialAlignmentScript(scriptResult.script) &&
@@ -629,16 +887,15 @@ export function analyzeOdds(input: RawOddsFormState): EngineAnalysisResult {
     ...confirmationWarning,
   ];
 
-  const dataQualityScore = Math.max(
-    0,
-    Math.min(
-      100,
-      Math.round(
-        goalLadderProfile.ladderIntegrityScore -
-          trapRiskProfile.confidencePenalty
-      )
-    )
-  );
+  const dataQualityScore = calculateDataQualityScore({
+    goalLadderProfile,
+    trapRiskProfile,
+    arbitrageDetected: normalization.arbitrageDetected,
+    highVolatilityWarning: normalization.highVolatilityWarning,
+    normalizationWarnings: normalization.warnings,
+    contradictionWarnings: marketGroupAnalysis.contradictionWarnings,
+    confirmationWarnings: confirmationWarning,
+  });
 
   const confirmedScript: MatchScript = shouldRequireFullConfirmation
     ? 'NO_CLEAR_SCRIPT'
@@ -664,6 +921,7 @@ export function analyzeOdds(input: RawOddsFormState): EngineAnalysisResult {
     trapRiskProfile,
     signalDiagnostics,
     rankedRecommendations: scoring.rankedRecommendations,
-    warnings: Array.from(new Set(warnings)),
+    monitorSignals,
+    warnings: getUniqueItems(warnings),
   };
 }

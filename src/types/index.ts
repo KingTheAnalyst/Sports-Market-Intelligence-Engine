@@ -11,7 +11,13 @@ export interface Market1X2Input {
   draw: string;
   away: string;
 }
-
+export interface MonitorSignal {
+  id: string;
+  market: string;
+  selection: string;
+  marketAlignmentScore: number;
+  rationale: string;
+}
 export interface BTTSInput {
   yes: string;
   no: string;
@@ -195,6 +201,7 @@ export interface EngineAnalysisResult {
   signalDiagnostics: SignalDiagnostics;
   rankedRecommendations: Recommendation[];
   warnings: string[];
+  monitorSignals: MonitorSignal[];
 }
 
 export interface ValidationError {
